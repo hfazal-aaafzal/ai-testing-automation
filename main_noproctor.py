@@ -1,0 +1,246 @@
+import os
+import json
+import sqlite3
+from enum import Enum
+from typing import List, Optional, Literal
+from fastapi import FastAPI, HTTPException, status
+from pydantic import BaseModel, Field
+from google import genai
+from google.genai import types
+from dotenv import load_dotenv
+
+# Load local environment variables (.env file)
+load_dotenv()
+
+DB_PATH = "exam_platform.db"
+
+# ---------------------------------------------------------
+# 1. DATABASE & INITIALIZATION UTILITIES
+# ---------------------------------------------------------
+def init_db():
+    """Creates the SQLite database and table structures if they don't exist yet."""
+    conn = sqlite3.connect(DB_PATH)
+    cursor = conn.cursor()
+    
+    # Table 1: Exam Papers
+    cursor.execute("""
+        CREATE TABLE IF NOT EXISTS exam_papers (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            subject TEXT NOT NULL,
+            class_level TEXT NOT NULL,
+            num_questions INTEGER NOT NULL,
+            question_type TEXT NOT NULL,
+            questions_json TEXT NOT NULL,
+            created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+        )
+    """)
+    
+    # Table 2: Proctoring Evaluations
+    cursor.execute("""
+        CREATE TABLE IF NOT EXISTS proctor_evaluations (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            student_id TEXT NOT NULL,
+            exam_id TEXT NOT NULL,
+            risk_level TEXT NOT NULL,
+            reasoning TEXT NOT NULL,
+            action_required TEXT NOT NULL,
+            logs_submitted TEXT NOT NULL,
+            created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+        )
+    """)
+    
+    conn.commit()
+    conn.close()
+
+# Run database setup automatically on startup
+init_db()
+
+app = FastAPI(
+    title="AI-Powered Assessment & Proctoring API",
+    description="Backend service for question generation and real-time proctoring logs using Gemini.",
+    version="1.0.0"
+)
+
+try:
+    # Explicitly configure a 10-minute timeout to avoid network drops (600,000 ms)
+    ai_client = genai.Client(
+        http_options=types.HttpOptions(timeout=600000)
+    )
+except Exception as e:
+    raise RuntimeError(f"Failed to initialize Gemini Client. Check your API Key. Error: {e}")
+
+MODEL_ID = "gemini-2.5-flash"
+
+# ---------------------------------------------------------
+# 2. DATA SCHEMAS
+# ---------------------------------------------------------
+class QuestionType(str, Enum):
+    MCQ = "mcq"
+    TRUE_FALSE = "true_false"
+    SHORT_ANSWER = "short_answer"
+
+class MultipleChoiceOption(BaseModel):
+    option_id: str
+    option_text: str
+
+class BaseQuestion(BaseModel):
+    question_number: int
+    question_text: str
+    question_type: QuestionType
+    options: Optional[List[MultipleChoiceOption]] = None
+    correct_answer: str
+    justification: str
+
+class ExamPaperResponse(BaseModel):
+    subject: str
+    class_level: str
+    questions: List[BaseQuestion]
+
+class GenerateTestRequest(BaseModel):
+    subject: str = Field(..., example="Mathematics")
+    class_level: str = Field(..., example="Grade 6")
+    num_questions: int = Field(default=3, ge=1, le=20)
+    question_type: QuestionType = Field(default=QuestionType.MCQ)
+
+class ProctorLogEvent(BaseModel):
+    event_type: Literal["tab_switch", "exit_fullscreen", "copy_paste_detected", "multiple_faces"]
+    timestamp_seconds: int
+    duration_seconds: Optional[int] = 0
+
+class ProctorEvaluationRequest(BaseModel):
+    student_id: str
+    exam_id: str
+    logs: List[ProctorLogEvent]
+
+class ProctorAssessmentResponse(BaseModel):
+    risk_level: Literal["Low", "Medium", "High"]
+    reasoning: str
+    action_required: Literal["none", "warn_student", "lock_exam"]
+
+# ---------------------------------------------------------
+# 3. API ENDPOINTS
+# ---------------------------------------------------------
+
+@app.post("/api/generate-test", response_model=ExamPaperResponse, status_code=status.HTTP_200_OK)
+async def generate_test(payload: GenerateTestRequest):
+    prompt = f"""
+    You are an elite educational evaluator. Create an exam assessment matching these constraints:
+    - Subject: {payload.subject}
+    - Target Cohort / Class Level: {payload.class_level}
+    - Total Questions Required: {payload.num_questions}
+    - Assessment Format Type: {payload.question_type.value}
+    
+    Keep the question texts clear and justifications brief to ensure quick delivery.
+    """
+
+    json_schema = ExamPaperResponse.model_json_schema()
+
+    try:
+        response = ai_client.models.generate_content(
+            model=MODEL_ID,
+            contents=prompt,
+            config=types.GenerateContentConfig(
+                response_mime_type="application/json",
+                response_json_schema=json_schema, 
+                temperature=0.3,
+            ),
+        )
+        
+        validated_data = ExamPaperResponse.model_validate_json(response.text)
+        
+        # --- SAVE EXAM TO SQLITE ---
+        conn = sqlite3.connect(DB_PATH)
+        cursor = conn.cursor()
+        cursor.execute(
+            """
+            INSERT INTO exam_papers (subject, class_level, num_questions, question_type, questions_json)
+            VALUES (?, ?, ?, ?, ?)
+            """,
+            (
+                payload.subject,
+                payload.class_level,
+                payload.num_questions,
+                payload.question_type.value,
+                json.dumps(validated_data.model_dump())
+            )
+        )
+        conn.commit()
+        conn.close()
+
+        return validated_data
+
+    except Exception as e:
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail=f"An error occurred during AI content production: {str(e)}"
+        )
+
+
+@app.post("/api/proctor-evaluate", response_model=ProctorAssessmentResponse, status_code=status.HTTP_200_OK)
+async def proctor_evaluate(payload: ProctorEvaluationRequest):
+    if not payload.logs:
+        return ProctorAssessmentResponse(
+            risk_level="Low",
+            reasoning="No suspicious UI telemetry logs reported.",
+            action_required="none"
+        )
+
+    serialized_logs = "\n".join([
+        f"- Event: {log.event_type} at {log.timestamp_seconds}s (Duration: {log.duration_seconds}s)"
+        for log in payload.logs
+    ])
+
+    prompt = f"""
+    You are an expert, automated AI Exam Integrity Proctor. Evaluate this real-time client event log payload:
+    STUDENT ID: {payload.student_id}
+    EXAM SESSION: {payload.exam_id}
+    LOG TRACKS:
+    {serialized_logs}
+    """
+
+    proctor_json_schema = ProctorAssessmentResponse.model_json_schema()
+
+    try:
+        response = ai_client.models.generate_content(
+            model=MODEL_ID,
+            contents=prompt,
+            config=types.GenerateContentConfig(
+                response_mime_type="application/json",
+                response_json_schema=proctor_json_schema,
+                temperature=0.1
+            )
+        )
+        
+        validated_evaluation = ProctorAssessmentResponse.model_validate_json(response.text)
+        
+        # --- SAVE EVALUATION TO SQLITE ---
+        conn = sqlite3.connect(DB_PATH)
+        cursor = conn.cursor()
+        cursor.execute(
+            """
+            INSERT INTO proctor_evaluations (student_id, exam_id, risk_level, reasoning, action_required, logs_submitted)
+            VALUES (?, ?, ?, ?, ?, ?)
+            """,
+            (
+                payload.student_id,
+                payload.exam_id,
+                validated_evaluation.risk_level,
+                validated_evaluation.reasoning,
+                validated_evaluation.action_required,
+                json.dumps([log.model_dump() for log in payload.logs])
+            )
+        )
+        conn.commit()
+        conn.close()
+
+        return validated_evaluation
+
+    except Exception as e:
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail=f"Proctor Core pipeline inference exception: {str(e)}"
+        )
+
+if __name__ == "__main__":
+    import uvicorn
+    uvicorn.run("main:app", host="127.0.0.1", port=8000, reload=True)

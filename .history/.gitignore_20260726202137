@@ -1,0 +1,22 @@
+# Environment files (Secrets / Keys)
+.env
+.env.local
+*.env
+
+# Node.js dependencies
+node_modules/
+
+# Python Virtual Environment & Caches
+venv/
+.venv/
+env/
+__pycache__/
+*.py[cod]
+
+# Database files
+*.db
+*.sqlite3
+
+# Build outputs
+dist/
+build/

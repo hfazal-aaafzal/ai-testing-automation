@@ -1,0 +1,504 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>AI Examination Dashboard</title>
+    <style>
+        :root {
+            --primary: #2563eb;
+            --primary-light: #eff6ff;
+            --success: #16a34a;
+            --danger: #dc2626;
+            --background: #f8fafc;
+            --surface: #ffffff;
+            --text: #1e293b;
+            --sidebar-width: 260px;
+        }
+        body {
+            font-family: 'Segoe UI', system-ui, sans-serif;
+            background-color: var(--background);
+            color: var(--text);
+            margin: 0;
+            padding: 0;
+            display: flex;
+            min-height: 100vh;
+        }
+
+        /* --- DASHBOARD SIDEBAR ARCHITECTURE --- */
+        .sidebar {
+            width: var(--sidebar-width);
+            background: #0f172a;
+            color: #94a3b8;
+            display: flex;
+            flex-direction: column;
+            border-right: 1px solid #1e293b;
+            position: fixed;
+            top: 0;
+            bottom: 0;
+            left: 0;
+            overflow-y: auto;
+            z-index: 10;
+        }
+        .sidebar-header {
+            padding: 24px;
+            font-size: 18px;
+            font-weight: bold;
+            color: #fff;
+            border-bottom: 1px solid #1e293b;
+            text-align: center;
+        }
+        .class-section {
+            padding: 10px 0;
+        }
+        .class-title {
+            padding: 10px 24px;
+            font-size: 12px;
+            text-transform: uppercase;
+            letter-spacing: 0.05em;
+            color: #64748b;
+            font-weight: 700;
+        }
+        .subject-link {
+            padding: 10px 32px;
+            display: block;
+            color: #cbd5e1;
+            text-decoration: none;
+            font-size: 14px;
+            cursor: pointer;
+            transition: all 0.2s;
+        }
+        .subject-link:hover {
+            background: #1e293b;
+            color: #fff;
+            padding-left: 36px;
+        }
+        .subject-link.active {
+            background: var(--primary);
+            color: #fff;
+            font-weight: 600;
+        }
+
+        /* --- MAIN CONTENT CONTAINER --- */
+        .main-content {
+            margin-left: var(--sidebar-width);
+            flex-grow: 1;
+            padding: 40px;
+            max-width: 900px;
+            position: relative;
+        }
+
+        .card {
+            background: var(--surface);
+            padding: 24px;
+            border-radius: 12px;
+            box-shadow: 0 4px 6px -1px rgb(0 0 0 / 0.05);
+            margin-bottom: 24px;
+        }
+        h2 { margin-top: 0; color: var(--primary); }
+        .form-row {
+            display: flex;
+            gap: 16px;
+            margin-bottom: 16px;
+        }
+        .form-group { flex: 1; }
+        label { display: block; margin-bottom: 6px; font-weight: 600; font-size: 14px; }
+        input, select {
+            width: 100%;
+            padding: 10px;
+            border: 1px solid #cbd5e1;
+            border-radius: 6px;
+            box-sizing: border-box;
+            background: #fff;
+        }
+        button {
+            background-color: var(--primary);
+            color: white;
+            padding: 12px 20px;
+            border: none;
+            border-radius: 6px;
+            cursor: pointer;
+            font-weight: 600;
+            width: 100%;
+            font-size: 16px;
+        }
+        button:hover { opacity: 0.9; }
+        .loading { display: none; text-align: center; font-weight: bold; color: var(--primary); margin: 15px 0; }
+
+        /* --- TOP RIGHT ANIMATED CIRCULAR TIMER --- */
+        .timer-wrapper {
+            display: none;
+            position: fixed;
+            top: 20px;
+            right: 40px;
+            z-index: 100;
+            background: var(--surface);
+            padding: 10px;
+            border-radius: 50%;
+            box-shadow: 0 10px 25px -5px rgba(0, 0, 0, 0.1);
+        }
+        .base-timer {
+            position: relative;
+            width: 80px;
+            height: 80px;
+        }
+        .base-timer__svg {
+            transform: scaleX(-1);
+        }
+        .base-timer__circle {
+            fill: none;
+            stroke: none;
+        }
+        .base-timer__path-elapsed {
+            stroke-width: 7px;
+            stroke: #e2e8f0;
+        }
+        .base-timer__path-remaining {
+            stroke-width: 7px;
+            stroke-linecap: round;
+            transform: rotate(90deg);
+            transform-origin: center;
+            transition: stroke-dasharray 1s linear;
+            stroke: var(--primary);
+        }
+        /* Pulse warning animation when time runs low under 30 seconds */
+        .base-timer__path-remaining.warning {
+            stroke: var(--danger);
+            animation: pulse 1s infinite alternate;
+        }
+        .base-timer__label {
+            position: absolute;
+            width: 80px;
+            height: 80px;
+            top: 0;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            font-size: 14px;
+            font-weight: bold;
+            font-variant-numeric: tabular-nums;
+        }
+
+        @keyframes pulse {
+            0% { opacity: 0.6; }
+            100% { opacity: 1; }
+        }
+
+        /* --- QUESTION PAPERS & REVIEW STYLES --- */
+        .question-block {
+            background: #f1f5f9;
+            padding: 18px;
+            border-radius: 8px;
+            margin-bottom: 16px;
+            border-left: 4px solid var(--primary);
+        }
+        .option-label {
+            display: block;
+            background: white;
+            padding: 12px;
+            margin: 8px 0;
+            border-radius: 6px;
+            border: 1px solid #e2e8f0;
+            cursor: pointer;
+        }
+        .option-label:hover { background: #f8fafc; }
+        .correct-choice { background: #dcfce7 !important; border-color: var(--success) !important; color: #14532d; }
+        .incorrect-choice { background: #fee2e2 !important; border-color: var(--danger) !important; color: #7f1d1d; }
+        .justification-box {
+            margin-top: 12px;
+            padding: 12px;
+            background: #eff6ff;
+            border-left: 4px solid var(--primary);
+            border-radius: 4px;
+            font-size: 14px;
+        }
+        .score-banner {
+            background: #e0f2fe;
+            border: 2px solid #0284c7;
+            color: #0369a1;
+            padding: 16px;
+            border-radius: 8px;
+            font-size: 18px;
+            text-align: center;
+            font-weight: bold;
+            margin-bottom: 25px;
+        }
+    </style>
+</head>
+<body>
+
+<div class="sidebar">
+    <div class="sidebar-header">Exam Control Center</div>
+    <div id="sidebarClassesContainer"></div>
+</div>
+
+<div class="main-content">
+    
+    <div class="timer-wrapper" id="timerWrapper">
+        <div class="base-timer">
+            <svg class="base-timer__svg" viewBox="0 0 100 100" xmlns="http://www.w3.org/2000/svg">
+                <g class="base-timer__circle">
+                    <circle class="base-timer__path-elapsed" cx="50" cy="50" r="45"></circle>
+                    <path id="base-timer-path-remaining" stroke-dasharray="283" class="base-timer__path-remaining" d="M 50,50 m 0,-45 a 45,45 0 1,0 0,90 a 45,45 0 1,0 0,-90"></path>
+                </g>
+            </svg>
+            <span id="base-timer-label" class="base-timer__label">00:00</span>
+        </div>
+    </div>
+
+    <div class="card" id="setupCard">
+        <h2>Generate Exam Paper (AI Pipeline)</h2>
+        <div class="form-row">
+            <div class="form-group">
+                <label for="class_level">Target Class</label>
+                <input type="text" id="class_level" value="Class 6" readonly style="background:#f1f5f9;">
+            </div>
+            <div class="form-group">
+                <label for="subject">Selected Subject</label>
+                <input type="text" id="subject" value="Mathematics" readonly style="background:#f1f5f9;">
+            </div>
+        </div>
+        
+        <div class="form-row">
+            <div class="form-group">
+                <label for="num_questions">Number of Questions</label>
+                <input type="number" id="num_questions" value="5" min="1" max="20">
+            </div>
+            <div class="form-group">
+                <label for="duration_minutes">Set Time Limit (Minutes)</label>
+                <input type="number" id="duration_minutes" value="10" min="1" max="180">
+            </div>
+            <div class="form-group">
+                <label for="question_type">Question Format Type</label>
+                <select id="question_type">
+                    <option value="mcq">Multiple Choice (MCQ)</option>
+                    <option value="true_false">True / False</option>
+                </select>
+            </div>
+        </div>
+        <button onclick="requestExamGeneration()">Generate & Save Paper</button>
+        <div id="loadingStatus" class="loading">Invoking Gemini Model Pipeline... Please wait...</div>
+    </div>
+
+    <div class="card" id="examPaperCard" style="display: none;">
+        <h2 id="paperHeader">Generated Assessment</h2>
+        <div id="scoreReport"></div>
+        <div id="questionsContainer"></div>
+        <button id="submitExamBtn" onclick="evaluateExamAnswers()" style="background-color: var(--success); margin-top: 20px;">Submit Examination</button>
+    </div>
+</div>
+
+<script>
+    const BACKEND_URL = "http://127.0.0.1:8000/api";
+    
+    // Core Application Architecture Shell Configuration Data Structure
+    const dashboardStructure = {
+        "Class 4": ["English", "Mathematics", "General Science", "Social Studies"],
+        "Class 5": ["English", "Mathematics", "General Science", "Social Studies", "Computer Science"],
+        "Class 6": ["English", "Mathematics", "General Science", "Geography", "History", "Computer Science"],
+        "Class 7": ["English", "Mathematics", "General Science", "Geography", "History", "Computer Studies"],
+        "Class 8": ["English", "Mathematics", "General Science", "History", "Computer Studies"],
+        "Class 9": ["English", "Mathematics", "Physics", "Chemistry", "Biology", "Computer Science"],
+        "Class 10": ["English", "Mathematics", "Physics", "Chemistry", "Biology", "Computer Science"]
+    };
+
+    let currentQuestions = [];
+    let countdownInterval = null;
+    let timeLimitSeconds = 0;
+    let timeRemainingSeconds = 0;
+
+    // Build the dashboard navigation layout programmatically on boot
+    function renderDashboardSidebar() {
+        const container = document.getElementById("sidebarClassesContainer");
+        Object.keys(dashboardStructure).forEach(className => {
+            const section = document.createElement("div");
+            section.className = "class-section";
+            
+            const title = document.createElement("div");
+            title.className = "class-title";
+            title.innerText = className;
+            section.appendChild(title);
+
+            dashboardStructure[className].forEach(subject => {
+                const subLink = document.createElement("a");
+                subLink.className = "subject-link";
+                subLink.innerText = subject;
+                subLink.onclick = () => selectDashboardTarget(className, subject, subLink);
+                section.appendChild(subLink);
+            });
+            container.appendChild(section);
+        });
+    }
+
+    function selectDashboardTarget(className, subject, targetElement) {
+        document.querySelectorAll(".subject-link").forEach(link => link.classList.remove("active"));
+        targetElement.classList.add("active");
+        
+        document.getElementById("class_level").value = className;
+        document.getElementById("subject").value = subject;
+    }
+
+    async function requestExamGeneration() {
+        const loader = document.getElementById("loadingStatus");
+        const paperCard = document.getElementById("examPaperCard");
+        const container = document.getElementById("questionsContainer");
+        const timerWrapper = document.getElementById("timerWrapper");
+        
+        const payload = {
+            subject: document.getElementById("subject").value,
+            class_level: document.getElementById("class_level").value,
+            num_questions: parseInt(document.getElementById("num_questions").value),
+            question_type: document.getElementById("question_type").value
+        };
+
+        const manualMinutes = parseInt(document.getElementById("duration_minutes").value);
+
+        loader.style.display = "block";
+        paperCard.style.display = "none";
+        container.innerHTML = "";
+        document.getElementById("scoreReport").innerHTML = "";
+        clearInterval(countdownInterval);
+        timerWrapper.style.display = "none";
+
+        try {
+            const response = await fetch(`${BACKEND_URL}/generate-test`, {
+                method: "POST",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify(payload)
+            });
+
+            if (!response.ok) throw new Error("Internal AI Engine Validation Failure.");
+
+            const data = await response.json();
+            currentQuestions = data.questions;
+            
+            document.getElementById("paperHeader").innerText = `${data.subject} Assessment — ${data.class_level}`;
+            document.getElementById("submitExamBtn").style.display = "block";
+            
+            data.questions.forEach((q) => {
+                const qBlock = document.createElement("div");
+                qBlock.className = "question-block";
+                qBlock.id = `qBlock_${q.question_number}`;
+                
+                let optionsHtml = "";
+                if (q.options && q.options.length > 0) {
+                    q.options.forEach(opt => {
+                        optionsHtml += `
+                            <label class="option-label" id="label_${q.question_number}_${opt.option_id}">
+                                <input type="radio" name="q_${q.question_number}" value="${opt.option_id}">
+                                <strong>${opt.option_id}:</strong> ${opt.option_text}
+                            </label>
+                        `;
+                    });
+                }
+                
+                qBlock.innerHTML = `
+                    <h3>Question ${q.question_number}: ${q.question_text}</h3>
+                    <div>${optionsHtml}</div>
+                    <div id="feedback_${q.question_number}"></div>
+                `;
+                container.appendChild(qBlock);
+            });
+
+            // Start the newly added custom setting countdown clock
+            initCircularTimer(manualMinutes * 60);
+            paperCard.style.display = "block";
+
+        } catch (error) {
+            alert(`Execution error: ${error.message}`);
+        } finally {
+            loader.style.display = "none";
+        }
+    }
+
+    // --- CIRCULAR TIMER ENGINE LOGIC ---
+    function initCircularTimer(totalSeconds) {
+        timeLimitSeconds = totalSeconds;
+        timeRemainingSeconds = totalSeconds;
+        document.getElementById("timerWrapper").style.display = "block";
+        document.getElementById("base-timer-path-remaining").classList.remove("warning");
+        
+        updateTimerProgressIndicator();
+
+        countdownInterval = setInterval(() => {
+            timeRemainingSeconds--;
+            updateTimerProgressIndicator();
+
+            if (timeRemainingSeconds <= 30) {
+                document.getElementById("base-timer-path-remaining").classList.add("warning");
+            }
+
+            if (timeRemainingSeconds <= 0) {
+                clearInterval(countdownInterval);
+                alert("Time has elapsed! Submitting answers automatically.");
+                evaluateExamAnswers();
+            }
+        }, 1000);
+    }
+
+    function updateTimerProgressIndicator() {
+        let mins = Math.floor(timeRemainingSeconds / 60);
+        let secs = timeRemainingSeconds % 60;
+        
+        mins = mins < 10 ? "0" + mins : mins;
+        secs = secs < 10 ? "0" + secs : secs;
+        
+        document.getElementById("base-timer-label").innerText = `${mins}:${secs}`;
+        
+        // Calculate the circular SVG stroke offset breakdown fraction
+        const rawFraction = timeRemainingSeconds / timeLimitSeconds;
+        const adjustedFraction = rawFraction - (1 / timeLimitSeconds) * (1 - rawFraction);
+        const dashArrayOffsetValue = `${(adjustedFraction * 283).toFixed(0)} 283`;
+        
+        document.getElementById("base-timer-path-remaining").setAttribute("stroke-dasharray", dashArrayOffsetValue);
+    }
+
+    function evaluateExamAnswers() {
+        clearInterval(countdownInterval);
+        document.getElementById("timerWrapper").style.display = "none";
+        document.getElementById("submitExamBtn").style.display = "none";
+        
+        let correctCount = 0;
+        const totalQuestions = currentQuestions.length;
+
+        currentQuestions.forEach((q) => {
+            const checkedOption = document.querySelector(`input[name="q_${q.question_number}"]:checked`);
+            const userAnswer = checkedOption ? checkedOption.value : null;
+            const targetAnswerKey = q.correct_answer.trim();
+            const feedbackBox = document.getElementById(`feedback_${q.question_number}`);
+            
+            q.options.forEach(opt => {
+                const label = document.getElementById(`label_${q.question_number}_${opt.option_id}`);
+                if (opt.option_id === targetAnswerKey) label.classList.add("correct-choice");
+                if (userAnswer === opt.option_id && userAnswer !== targetAnswerKey) label.classList.add("incorrect-choice");
+            });
+
+            if (userAnswer === targetAnswerKey) {
+                correctCount++;
+                feedbackBox.innerHTML = `
+                    <div class="justification-box" style="border-left-color: var(--success);">
+                        <strong style="color:var(--success);">✓ Correct Answer!</strong><br>${q.justification}
+                    </div>`;
+            } else {
+                feedbackBox.innerHTML = `
+                    <div class="justification-box" style="border-left-color: var(--danger);">
+                        <strong style="color:var(--danger);">✗ Incorrect Selection.</strong> (Chosen: ${userAnswer || 'None'} | Target: ${targetAnswerKey})<br>
+                        <strong>Justification:</strong> ${q.justification}
+                    </div>`;
+            }
+        });
+
+        const accuracyScore = Math.round((correctCount / totalQuestions) * 100);
+        document.getElementById("scoreReport").innerHTML = `
+            <div class="score-banner">
+                Assessment Complete: Score achieved is ${correctCount} / ${totalQuestions} (${accuracyScore}%)
+            </div>
+        `;
+        window.scrollTo({ top: 0, behavior: 'smooth' });
+    }
+
+    // Boot App initialization triggers
+    renderDashboardSidebar();
+</script>
+</body>
+</html>
